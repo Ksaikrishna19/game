@@ -30,6 +30,20 @@ enum class PowerUpKind {
     SHIELD,
 }
 
+enum class LevelTaskType {
+    SCORE,
+    HIT_TARGETS,
+    COLLECT_POWERUP,
+    DEFEAT_BOSS,
+}
+
+data class LevelTask(
+    val level: Int,
+    val type: LevelTaskType,
+    val label: String,
+    val target: Int,
+)
+
 data class HudState(
     val phase: GamePhase = GamePhase.READY,
     val score: Int = 0,
@@ -38,6 +52,12 @@ data class HudState(
     val health: Int = MAX_HEALTH,
     val maxHealth: Int = MAX_HEALTH,
     val wave: Int = 1,
+    val level: Int = 1,
+    val taskLabel: String = "Score 1000",
+    val taskProgress: Int = 0,
+    val taskTarget: Int = 1000,
+    val levelUpId: Int = 0,
+    val levelUpBannerVisible: Boolean = false,
     val combo: Int = 1,
     val targetsHit: Int = 0,
     val activeWeapon: WeaponType = WeaponType.BLASTER,
@@ -46,6 +66,12 @@ data class HudState(
     val isMuted: Boolean = false,
     val lastScoreGainId: Int = 0,
     val lastDamageId: Int = 0,
+    val targetVisible: Boolean = false,
+    val targetLabel: String = "",
+    val targetHp: Int = 0,
+    val targetMaxHp: Int = 1,
+    val targetLastDamage: Int = 0,
+    val targetHitId: Int = 0,
 )
 
 class PlayerEntity(
@@ -91,6 +117,7 @@ class EnemyEntity(
     var radius: Float,
     var hp: Int,
     var maxHp: Int,
+    var displayHp: Float = hp.toFloat(),
     var points: Int,
     var wobblePhase: Float,
     var wobbleAmp: Float,
@@ -102,6 +129,18 @@ class EnemyEntity(
     var tilt: Float = 0f,
     var smokeTimer: Float = 0f,
     var stopY: Float = -1f,
+)
+
+class DrainingHpBar(
+    var x: Float,
+    var y: Float,
+    var width: Float,
+    var height: Float,
+    val startRatio: Float,
+    var life: Float = 0.42f,
+    val maxLife: Float = 0.42f,
+    val damageText: String,
+    val isBoss: Boolean = false,
 )
 
 class ParticleEntity(

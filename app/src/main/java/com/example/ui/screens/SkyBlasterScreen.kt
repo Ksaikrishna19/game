@@ -645,8 +645,8 @@ private fun GameOverOverlayCard(
         ) {
             StatTile(
                 icon = Icons.Rounded.PlayArrow,
-                label = stringResource(R.string.stat_wave_reached),
-                value = hud.wave.toString(),
+                label = stringResource(R.string.stat_level_reached),
+                value = hud.level.toString(),
                 accent = EmeraldHp,
                 modifier = Modifier.weight(1f),
             )

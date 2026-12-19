@@ -41,6 +41,7 @@ class GameEngine(
     val shellCasings = ArrayList<ShellCasingEntity>(32)
     val powerUps = ArrayList<PowerUpEntity>(8)
     val floatingTexts = ArrayList<FloatingTextEntity>(28)
+    val drainingHpBars = ArrayList<DrainingHpBar>(20)
     val clouds = ArrayList<CloudEntity>(10)
 
     var shakeIntensity: Float = 0f
@@ -58,6 +59,11 @@ class GameEngine(
     private var isNewBest: Boolean = false
     private var health: Int = MAX_HEALTH
     private var wave: Int = 1
+    private var level: Int = 1
+    private var currentTask: LevelTask = buildTaskForLevel(1, 0)
+    private var taskProgress: Int = 0
+    private var levelUpId: Int = 0
+    private var levelUpBannerTimer: Float = 0f
     private var combo: Int = 1
     private var comboTimer: Float = 0f
     private var targetsHit: Int = 0
@@ -70,6 +76,13 @@ class GameEngine(
     private var nextEnemyId: Long = 1L
     private var lastScoreGainId: Int = 0
     private var lastDamageId: Int = 0
+    private var targetVisible: Boolean = false
+    private var targetLabel: String = ""
+    private var targetHp: Int = 0
+    private var targetMaxHp: Int = 1
+    private var targetLastDamage: Int = 0
+    private var targetHitId: Int = 0
+    private var targetBarTimer: Float = 0f
     private var attractFireTimer: Float = 1.4f
     private var hudDirty: Boolean = true
 
@@ -115,6 +128,10 @@ class GameEngine(
         isNewBest = false
         health = MAX_HEALTH
         wave = 1
+        level = 1
+        currentTask = buildTaskForLevel(1, 0)
+        taskProgress = 0
+        levelUpBannerTimer = 0f
         combo = 1
         comboTimer = 0f
         targetsHit = 0
@@ -124,6 +141,11 @@ class GameEngine(
         spawnTimer = 0.45f
         goldenTargetTimer = 11f
         shakeIntensity = 0f
+        targetVisible = false
+        targetBarTimer = 0f
+        targetHp = 0
+        targetMaxHp = 1
+        targetLastDamage = 0
         moveLeftHeld = false
         moveRightHeld = false
         shootHeld = false
@@ -338,6 +360,19 @@ class GameEngine(
             shieldTimer = (shieldTimer - dt).coerceAtLeast(0f)
             hudDirty = true
         }
+        if (targetVisible) {
+            targetBarTimer -= dt
+            if (targetBarTimer <= 0f) {
+                targetVisible = false
+                hudDirty = true
+            }
+        }
+        if (levelUpBannerTimer > 0f) {
+            levelUpBannerTimer = (levelUpBannerTimer - dt).coerceAtLeast(0f)
+            if (levelUpBannerTimer <= 0f) {
+                hudDirty = true
+            }
+        }
 
         // Player movement
         player.bobPhase += dt * 4.5f
@@ -377,7 +412,8 @@ class GameEngine(
         spawnTimer -= dt
         if (spawnTimer <= 0f) {
             spawnWaveEnemy()
-            val baseInterval = (1.32f - (wave - 1) * 0.08f).coerceAtLeast(0.48f)
+            val difficulty = maxOf(wave, level)
+            val baseInterval = (1.32f - (difficulty - 1) * 0.08f).coerceAtLeast(0.46f)
             val widthFactor = (DEFAULT_WORLD_WIDTH / worldWidth).coerceIn(0.62f, 1.15f)
             val bossSlowdown = if (hasBoss) 1.55f else 1f
             spawnTimer = baseInterval * widthFactor * bossSlowdown * (0.82f + Random.nextFloat() * 0.36f)
@@ -389,6 +425,7 @@ class GameEngine(
         updateParticles(dt)
         updateShellCasings(dt)
         updateFloatingTexts(dt)
+        updateDrainingHpBars(dt)
 
         shakeIntensity = (shakeIntensity - dt * 36f).coerceAtLeast(0f)
     }
@@ -523,11 +560,11 @@ class GameEngine(
         }
         val hp = when (kind) {
             EnemyKind.TARGET_RING -> 1
-            EnemyKind.DRONE -> if (wave >= 3) 2 else 1
+            EnemyKind.DRONE -> if (wave >= 3) 3 else 2
             EnemyKind.SPEEDER -> 1
-            EnemyKind.BOMBER -> 3 + (wave / 4)
+            EnemyKind.BOMBER -> 4 + (wave / 3)
             EnemyKind.GOLDEN_TARGET -> 1
-            EnemyKind.BOSS_TARGET -> 14 + wave * 2
+            EnemyKind.BOSS_TARGET -> 16 + wave * 2
         }
         val points = when (kind) {
             EnemyKind.TARGET_RING -> 100
@@ -604,18 +641,57 @@ class GameEngine(
                     val dist = hypot(b.x - e.x, b.y - e.y)
                     if (dist < b.radius + e.radius * 0.96f) {
                         val isBullseye = e.kind == EnemyKind.TARGET_RING && abs(b.x - e.x) < e.radius * 0.34f
-                        e.hp -= b.damage
+                        val prevHp = e.hp.coerceAtLeast(0)
+                        val appliedDamage = b.damage.coerceAtLeast(1)
+                        e.hp = (e.hp - appliedDamage).coerceAtLeast(0)
                         e.hitFlash = 1f
                         e.hitSpin = 1f
                         b.lastHitEnemyId = e.id
                         b.pierceLeft -= 1
 
+                        // Update live Target Health Bar in top HUD
+                        targetVisible = true
+                        targetLabel = enemyDisplayName(e.kind)
+                        targetHp = e.hp
+                        targetMaxHp = e.maxHp
+                        targetLastDamage = appliedDamage
+                        targetHitId += 1
+                        targetBarTimer = if (e.hp <= 0) 1.6f else 2.8f
+                        hudDirty = true
+
                         if (e.hp <= 0) {
+                            // Leave behind a brief draining HP bar right where the target was destroyed
+                            val barW = if (e.kind == EnemyKind.BOSS_TARGET) e.radius * 1.9f else e.radius * 1.48f
+                            val barH = if (e.kind == EnemyKind.BOSS_TARGET) 13f else 9f
+                            val topY = e.y - e.radius - (if (e.kind == EnemyKind.BOSS_TARGET) 24f else 18f)
+                            drainingHpBars.add(
+                                DrainingHpBar(
+                                    x = e.x,
+                                    y = topY,
+                                    width = barW,
+                                    height = barH,
+                                    startRatio = (prevHp.toFloat() / e.maxHp.coerceAtLeast(1)).coerceIn(0.15f, 1f),
+                                    damageText = "-$appliedDamage",
+                                    isBoss = e.kind == EnemyKind.BOSS_TARGET,
+                                ),
+                            )
                             handleEnemyDestroyed(e, isBullseye)
                             eIter.remove()
                         } else {
                             soundEffects.playHit()
                             spawnBurst(b.x, b.y, weaponAccentColor(b.weaponType), 6, speed = 165f)
+                            floatingTexts.add(
+                                FloatingTextEntity(
+                                    text = "-$appliedDamage",
+                                    x = b.x + (Random.nextFloat() - 0.5f) * 18f,
+                                    y = e.y - e.radius * 0.45f,
+                                    vy = -88f,
+                                    color = weaponAccentColor(b.weaponType),
+                                    life = 0.58f,
+                                    maxLife = 0.58f,
+                                    scale = if (appliedDamage >= 2) 1.12f else 0.96f,
+                                ),
+                            )
                         }
 
                         if (b.pierceLeft <= 0) {
@@ -703,11 +779,12 @@ class GameEngine(
             ),
         )
 
-        // Power-up drops (Golden target & Boss ALWAYS drop a power-up!)
-        val dropChance = when (enemy.kind) {
-            EnemyKind.GOLDEN_TARGET, EnemyKind.BOSS_TARGET -> 1.0f
-            EnemyKind.BOMBER -> 0.55f
-            else -> 0.12f
+        // Power-up drops (Golden target & Boss ALWAYS drop; boosted during COLLECT_POWERUP task!)
+        val dropChance = when {
+            enemy.kind == EnemyKind.GOLDEN_TARGET || enemy.kind == EnemyKind.BOSS_TARGET -> 1.0f
+            currentTask.type == LevelTaskType.COLLECT_POWERUP -> 0.50f
+            enemy.kind == EnemyKind.BOMBER -> 0.55f
+            else -> 0.14f
         }
         if (Random.nextFloat() < dropChance) {
             val kind = when {
@@ -717,6 +794,12 @@ class GameEngine(
             }
             powerUps.add(PowerUpEntity(kind = kind, x = enemy.x, y = enemy.y))
         }
+
+        // Advance active level task!
+        checkLevelTaskProgress(
+            hitIncrement = 1,
+            bossDefeated = enemy.kind == EnemyKind.BOSS_TARGET,
+        )
     }
 
     private fun updateEnemies(dt: Float) {
@@ -725,6 +808,13 @@ class GameEngine(
             val e = iter.next()
             e.hitFlash = (e.hitFlash - dt * 7f).coerceAtLeast(0f)
             e.hitSpin = (e.hitSpin - dt * 2.5f).coerceAtLeast(0f)
+            // Smooth trailing HP bar drain so damage chunks stay clearly visible
+            val hpDiff = e.displayHp - e.hp
+            if (hpDiff > 0.01f) {
+                e.displayHp = (e.displayHp - (hpDiff * 5.5f + 0.6f) * dt).coerceAtLeast(e.hp.toFloat())
+            } else {
+                e.displayHp = e.hp.toFloat()
+            }
 
             if (e.kind == EnemyKind.GOLDEN_TARGET) {
                 e.x += e.vx * dt
@@ -896,7 +986,86 @@ class GameEngine(
                 }
                 hudDirty = true
                 iter.remove()
+                checkLevelTaskProgress(powerUpCollected = true)
             }
+        }
+    }
+
+    private fun checkLevelTaskProgress(
+        hitIncrement: Int = 0,
+        powerUpCollected: Boolean = false,
+        bossDefeated: Boolean = false,
+    ) {
+        if (phase != GamePhase.PLAYING) return
+        val newProgress = when (currentTask.type) {
+            LevelTaskType.SCORE -> score
+            LevelTaskType.HIT_TARGETS -> taskProgress + hitIncrement
+            LevelTaskType.COLLECT_POWERUP -> taskProgress + if (powerUpCollected) 1 else 0
+            LevelTaskType.DEFEAT_BOSS -> taskProgress + if (bossDefeated) 1 else 0
+        }
+        if (newProgress != taskProgress) {
+            taskProgress = newProgress.coerceAtMost(currentTask.target)
+            hudDirty = true
+        }
+        if (taskProgress >= currentTask.target) {
+            completeCurrentLevel()
+        }
+    }
+
+    private fun completeCurrentLevel() {
+        level += 1
+        levelUpId += 1
+        levelUpBannerTimer = 2.0f
+        score += 200
+        health = (health + 15).coerceAtMost(MAX_HEALTH)
+        if (score > bestScore) {
+            bestScore = score
+            isNewBest = true
+            onBestScoreChanged(bestScore)
+        }
+        soundEffects.playLevelUp()
+        spawnRing(player.x, player.y, SunGoldLight, 130f)
+        spawnBurst(player.x, player.y, SkyCyanBright, 22, speed = 290f, includeStars = true)
+        floatingTexts.add(
+            FloatingTextEntity(
+                text = "LEVEL $level! +200",
+                x = worldWidth * 0.5f,
+                y = WORLD_HEIGHT * 0.34f,
+                vy = -42f,
+                color = SunGoldLight,
+                life = 1.4f,
+                maxLife = 1.4f,
+                scale = 1.42f,
+            ),
+        )
+
+        currentTask = buildTaskForLevel(level, score)
+        taskProgress = if (currentTask.type == LevelTaskType.SCORE) score else 0
+
+        // Guarantee a Sky Boss spawns when entering a Defeat Boss level task
+        if (currentTask.type == LevelTaskType.DEFEAT_BOSS && enemies.none { it.kind == EnemyKind.BOSS_TARGET }) {
+            spawnEnemy(EnemyKind.BOSS_TARGET, xOverride = worldWidth * 0.5f, yOverride = -85f)
+        }
+        hudDirty = true
+    }
+
+    private fun buildTaskForLevel(lvl: Int, currentScore: Int): LevelTask = when (lvl) {
+        1 -> LevelTask(1, LevelTaskType.SCORE, "Score 1000", 1000)
+        2 -> LevelTask(2, LevelTaskType.HIT_TARGETS, "Hit 10 Targets", 10)
+        3 -> LevelTask(3, LevelTaskType.COLLECT_POWERUP, "Get 1 Power-Up", 1)
+        4 -> LevelTask(4, LevelTaskType.DEFEAT_BOSS, "Defeat Sky Boss", 1)
+        5 -> LevelTask(5, LevelTaskType.SCORE, "Score ${(maxOf(5000, currentScore + 1800))}", maxOf(5000, currentScore + 1800))
+        6 -> LevelTask(6, LevelTaskType.HIT_TARGETS, "Hit 18 Targets", 18)
+        else -> when ((lvl - 7) % 3) {
+            0 -> {
+                val targetScore = currentScore + 2000
+                LevelTask(lvl, LevelTaskType.SCORE, "Score $targetScore", targetScore)
+            }
+            1 -> {
+                val hits = 14 + (lvl - 5) * 2
+                LevelTask(lvl, LevelTaskType.HIT_TARGETS, "Hit $hits Targets", hits)
+            }
+            else -> LevelTask(lvl, LevelTaskType.DEFEAT_BOSS, "Defeat Sky Boss", 1)
         }
     }
 
@@ -998,6 +1167,27 @@ class GameEngine(
             t.y += t.vy * dt
             t.vy *= 0.94f
         }
+    }
+
+    private fun updateDrainingHpBars(dt: Float) {
+        val iter = drainingHpBars.iterator()
+        while (iter.hasNext()) {
+            val bar = iter.next()
+            bar.life -= dt
+            bar.y -= 26f * dt
+            if (bar.life <= 0f) {
+                iter.remove()
+            }
+        }
+    }
+
+    private fun enemyDisplayName(kind: EnemyKind): String = when (kind) {
+        EnemyKind.TARGET_RING -> "BULLSEYE"
+        EnemyKind.DRONE -> "SHIELD DRONE"
+        EnemyKind.SPEEDER -> "ROCKET"
+        EnemyKind.BOMBER -> "BOMBER"
+        EnemyKind.GOLDEN_TARGET -> "GOLDEN STAR"
+        EnemyKind.BOSS_TARGET -> "SKY BOSS"
     }
 
     private fun updateClouds(dt: Float) {
@@ -1102,6 +1292,9 @@ class GameEngine(
         shellCasings.clear()
         powerUps.clear()
         floatingTexts.clear()
+        drainingHpBars.clear()
+        targetVisible = false
+        targetBarTimer = 0f
     }
 
     private fun emitHud() {
@@ -1114,6 +1307,12 @@ class GameEngine(
             health = health,
             maxHealth = MAX_HEALTH,
             wave = wave,
+            level = level,
+            taskLabel = currentTask.label,
+            taskProgress = taskProgress.coerceAtMost(currentTask.target),
+            taskTarget = currentTask.target,
+            levelUpId = levelUpId,
+            levelUpBannerVisible = levelUpBannerTimer > 0f,
             combo = combo,
             targetsHit = targetsHit,
             activeWeapon = activeWeapon,
@@ -1122,6 +1321,12 @@ class GameEngine(
             isMuted = soundEffects.isMuted,
             lastScoreGainId = lastScoreGainId,
             lastDamageId = lastDamageId,
+            targetVisible = targetVisible,
+            targetLabel = targetLabel,
+            targetHp = targetHp,
+            targetMaxHp = targetMaxHp,
+            targetLastDamage = targetLastDamage,
+            targetHitId = targetHitId,
         )
     }
 }

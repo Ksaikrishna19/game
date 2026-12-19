@@ -358,10 +358,10 @@ fun TopHudBar(
                         color = SkyCyanBright.copy(alpha = 0.92f),
                         modifier = Modifier
                             .border(2.dp, InkOutline, RoundedCornerShape(14.dp))
-                            .testTag("wave_badge"),
+                            .testTag("level_badge"),
                     ) {
                         Text(
-                            text = stringResource(R.string.label_wave, hud.wave),
+                            text = stringResource(R.string.label_level, hud.level),
                             style = MaterialTheme.typography.labelSmall,
                             color = DeepIndigo,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -452,8 +452,27 @@ fun TopHudBar(
             }
         }
 
-        // Second row during active play: Health bar + active power-up timers
+        // Second row during active play: Health bar (with trailing damage drain) + active power-up timers
         if (hud.phase == GamePhase.PLAYING || hud.phase == GamePhase.PAUSED) {
+            var playerHitPulse by remember { mutableStateOf(false) }
+            LaunchedEffect(hud.lastDamageId) {
+                if (hud.lastDamageId > 0) {
+                    playerHitPulse = true
+                    delay(180)
+                    playerHitPulse = false
+                }
+            }
+            val playerGhostHp by animateFloatAsState(
+                targetValue = hpFraction,
+                animationSpec = tween(durationMillis = 520, delayMillis = 120),
+                label = "playerHpGhost",
+            )
+            val hpShakeScale by animateFloatAsState(
+                targetValue = if (playerHitPulse) 1.07f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                label = "hpShake",
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -462,18 +481,23 @@ fun TopHudBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .widthIn(max = if (isWide) 240.dp else 190.dp)
-                        .fillMaxWidth(0.56f)
+                        .scale(hpShakeScale)
+                        .widthIn(max = if (isWide) 240.dp else 196.dp)
+                        .fillMaxWidth(0.58f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(DeepIndigo.copy(alpha = 0.88f))
-                        .border(2.5.dp, InkOutline, RoundedCornerShape(14.dp))
+                        .border(
+                            2.5.dp,
+                            if (playerHitPulse) CrimsonHp else InkOutline,
+                            RoundedCornerShape(14.dp),
+                        )
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                         .testTag("health_bar"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = stringResource(R.string.label_health),
-                        tint = hpColor,
+                        tint = if (playerHitPulse) Color.White else hpColor,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -484,12 +508,21 @@ fun TopHudBar(
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.Black.copy(alpha = 0.35f)),
                     ) {
+                        // Trailing damage drain chunk
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(playerGhostHp.coerceIn(0f, 1f))
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(SunGoldLight),
+                        )
+                        // Live HP fill
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(animatedHp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(hpColor),
+                                .background(if (playerHitPulse) Color.White else hpColor),
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
@@ -520,6 +553,203 @@ fun TopHudBar(
                     }
                 }
             }
+
+            // Third row: Compact active Level Task progress pill
+            if (hud.phase == GamePhase.PLAYING) {
+                LevelTaskProgressPill(
+                    level = hud.level,
+                    taskLabel = hud.taskLabel,
+                    progress = hud.taskProgress,
+                    target = hud.taskTarget,
+                    isWide = isWide,
+                )
+            }
+
+            // Fourth row: Live Target Damage Health Bar when our firing weapon hits an enemy!
+            AnimatedVisibility(
+                visible = hud.targetVisible && hud.phase == GamePhase.PLAYING,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut(),
+            ) {
+                TargetDamageBar(
+                    label = hud.targetLabel,
+                    hp = hud.targetHp,
+                    maxHp = hud.targetMaxHp,
+                    lastDamage = hud.targetLastDamage,
+                    hitId = hud.targetHitId,
+                    isWide = isWide,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LevelTaskProgressPill(
+    level: Int,
+    taskLabel: String,
+    progress: Int,
+    target: Int,
+    isWide: Boolean,
+) {
+    val safeTarget = target.coerceAtLeast(1)
+    val ratio = (progress.toFloat() / safeTarget.toFloat()).coerceIn(0f, 1f)
+    val animatedFill by animateFloatAsState(
+        targetValue = ratio,
+        animationSpec = tween(220),
+        label = "taskFill",
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .widthIn(max = if (isWide) 330.dp else 290.dp)
+            .fillMaxWidth(0.80f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(DeepIndigo.copy(alpha = 0.86f))
+            .border(2.dp, SunGold.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("level_task_pill"),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Star,
+            contentDescription = null,
+            tint = SunGold,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = "L$level: $taskLabel",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = WarmCream,
+            maxLines = 1,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.Black.copy(alpha = 0.40f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(animatedFill)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(SunGold),
+            )
+        }
+        Text(
+            text = "$progress/$safeTarget",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = SunGoldLight,
+        )
+    }
+}
+
+@Composable
+private fun TargetDamageBar(
+    label: String,
+    hp: Int,
+    maxHp: Int,
+    lastDamage: Int,
+    hitId: Int,
+    isWide: Boolean,
+) {
+    val safeMax = maxHp.coerceAtLeast(1)
+    val fraction = (hp.toFloat() / safeMax.toFloat()).coerceIn(0f, 1f)
+    var flashHit by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hitId) {
+        if (hitId > 0) {
+            flashHit = true
+            delay(130)
+            flashHit = false
+        }
+    }
+
+    val liveFill by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = tween(110),
+        label = "targetLiveHp",
+    )
+    val ghostFill by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = tween(durationMillis = 480, delayMillis = 100),
+        label = "targetGhostHp",
+    )
+    val barColor by animateColorAsState(
+        targetValue = when {
+            flashHit -> Color.White
+            fraction > 0.55f -> EmeraldHp
+            fraction > 0.25f -> SunGold
+            else -> CoralBlaze
+        },
+        animationSpec = tween(110),
+        label = "targetHpColor",
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .widthIn(max = if (isWide) 320.dp else 280.dp)
+            .fillMaxWidth(0.78f)
+            .clip(RoundedCornerShape(14.dp))
+            .background(DeepIndigo.copy(alpha = 0.88f))
+            .border(
+                2.dp,
+                if (flashHit) SunGoldLight else CoralBlaze.copy(alpha = 0.85f),
+                RoundedCornerShape(14.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .testTag("target_health_bar"),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.GpsFixed,
+            contentDescription = null,
+            tint = CoralBlaze,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = WarmCream,
+            maxLines = 1,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(10.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(Color.Black.copy(alpha = 0.42f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(ghostFill.coerceIn(0f, 1f))
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(SunGoldLight),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(liveFill.coerceIn(0f, 1f))
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(barColor),
+            )
+        }
+        Text(
+            text = "$hp/$safeMax",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = WarmCream,
+        )
+        if (lastDamage > 0) {
+            Text(
+                text = "-$lastDamage",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = SunGoldLight,
+            )
         }
     }
 }

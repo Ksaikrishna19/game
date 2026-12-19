@@ -35,4 +35,7 @@
     <string name="weapon_laser">LASER</string>
     <string name="cd_weapon_select">Select %1$s weapon</string>
     <string name="hint_controls_desktop">A / D or ← → move  •  SPACE fire  •  1 / 2 / 3 weapon</string>
+    <string name="label_level">LVL %1$d</string>
+    <string name="label_level_up">LEVEL %1$d!</string>
+    <string name="stat_level_reached">Level</string>
 </resources>

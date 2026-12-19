@@ -34,6 +34,7 @@ class SoundEffects {
     private var explodeClip: ShortArray? = null
     private var playerHitClip: ShortArray? = null
     private var powerUpClip: ShortArray? = null
+    private var levelUpClip: ShortArray? = null
     private var startClip: ShortArray? = null
     private var gameOverClip: ShortArray? = null
 
@@ -48,6 +49,7 @@ class SoundEffects {
             explodeClip = synthExplosion(durationSec = 0.22)
             playerHitClip = synthLaser(startHz = 220.0, endHz = 75.0, durationSec = 0.20, noiseMix = 0.38, volume = 0.65)
             powerUpClip = synthArpeggio(listOf(523.25, 659.25, 783.99, 1046.50), noteSec = 0.065)
+            levelUpClip = synthArpeggio(listOf(523.25, 659.25, 783.99, 1046.50, 1318.51), noteSec = 0.075)
             startClip = synthArpeggio(listOf(392.00, 523.25, 659.25), noteSec = 0.075)
             gameOverClip = synthArpeggio(listOf(440.0, 392.0, 329.63, 246.94), noteSec = 0.13)
         }
@@ -73,6 +75,7 @@ class SoundEffects {
 
     fun playPlayerHit() = playAsync(playerHitClip, pitchFactor = 1f)
     fun playPowerUp() = playAsync(powerUpClip, pitchFactor = 1f)
+    fun playLevelUp() = playAsync(levelUpClip, pitchFactor = 1f)
     fun playStart() = playAsync(startClip, pitchFactor = 1f)
     fun playGameOver() = playAsync(gameOverClip, pitchFactor = 1f)
 

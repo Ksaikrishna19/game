@@ -78,6 +78,7 @@ class GameRenderer {
             drawBullets(engine.bullets)
             drawEnemies(engine.enemies, engine.screenTime)
             drawPlayer(engine.player, engine.screenTime, activeShield)
+            drawDrainingHpBars(engine.drainingHpBars)
             drawParticles(engine.particles)
             drawFloatingTexts(engine.floatingTexts)
         }
@@ -358,30 +359,68 @@ class GameRenderer {
                 }
             }
 
-            // HP bar above armored / multi-HP targets and Boss airships
-            if (e.maxHp > 1 && (e.hp < e.maxHp || e.kind == EnemyKind.BOMBER || e.kind == EnemyKind.BOSS_TARGET)) {
-                val barW = if (e.kind == EnemyKind.BOSS_TARGET) e.radius * 1.9f else e.radius * 1.48f
-                val barH = if (e.kind == EnemyKind.BOSS_TARGET) 13f else 8f
+            // Upgraded dual-layer HP bar with trailing damage-drain ghost bar
+            if (e.maxHp > 1 && (e.hp < e.maxHp || e.displayHp > e.hp + 0.05f || e.kind == EnemyKind.BOMBER || e.kind == EnemyKind.BOSS_TARGET)) {
+                val barW = if (e.kind == EnemyKind.BOSS_TARGET) e.radius * 1.95f else e.radius * 1.52f
+                val barH = if (e.kind == EnemyKind.BOSS_TARGET) 14f else 10f
                 val left = e.x - barW * 0.5f
-                val top = e.y - e.radius - (if (e.kind == EnemyKind.BOSS_TARGET) 24f else 17f)
+                val top = e.y - e.radius - (if (e.kind == EnemyKind.BOSS_TARGET) 26f else 19f)
+
                 drawRoundRect(
                     color = InkOutline,
                     topLeft = Offset(left - 2.5f, top - 2.5f),
                     size = Size(barW + 5f, barH + 5f),
                     cornerRadius = CornerRadius(6f, 6f),
                 )
-                val ratio = (e.hp.toFloat() / e.maxHp).coerceIn(0f, 1f)
+                drawRoundRect(
+                    color = DeepIndigo.copy(alpha = 0.85f),
+                    topLeft = Offset(left, top),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(4f, 4f),
+                )
+
+                // Trailing white/gold damage chunk showing exactly what our weapon knocked off
+                val ghostRatio = (e.displayHp / e.maxHp.toFloat()).coerceIn(0f, 1f)
+                if (ghostRatio > 0f) {
+                    drawRoundRect(
+                        color = SunGoldLight,
+                        topLeft = Offset(left, top),
+                        size = Size(barW * ghostRatio, barH),
+                        cornerRadius = CornerRadius(4f, 4f),
+                    )
+                }
+
+                // Live remaining HP fill
+                val ratio = (e.hp.toFloat() / e.maxHp.toFloat()).coerceIn(0f, 1f)
                 val hpColor = when {
+                    e.hitFlash > 0.35f -> Color.White
                     ratio > 0.55f -> EmeraldHp
                     ratio > 0.28f -> SunGold
                     else -> CoralBlaze
                 }
-                drawRoundRect(
-                    color = hpColor,
-                    topLeft = Offset(left, top),
-                    size = Size(barW * ratio, barH),
-                    cornerRadius = CornerRadius(4f, 4f),
-                )
+                if (ratio > 0f) {
+                    drawRoundRect(
+                        color = hpColor,
+                        topLeft = Offset(left, top),
+                        size = Size(barW * ratio, barH),
+                        cornerRadius = CornerRadius(4f, 4f),
+                    )
+                }
+
+                // Exact HP readout on Bomber, Boss, or damaged multi-HP enemies
+                if (e.kind == EnemyKind.BOMBER || e.kind == EnemyKind.BOSS_TARGET || e.hp < e.maxHp) {
+                    val hpLabel = "${e.hp}/${e.maxHp}"
+                    val labelSize = if (e.kind == EnemyKind.BOSS_TARGET) 19f else 15f
+                    textStrokePaint.textSize = labelSize
+                    textStrokePaint.strokeWidth = 4.5f
+                    textStrokePaint.color = InkOutline.toArgb()
+                    textStrokePaint.alpha = 255
+                    textFillPaint.textSize = labelSize
+                    textFillPaint.color = WarmCream.toArgb()
+                    textFillPaint.alpha = 255
+                    drawContext.canvas.nativeCanvas.drawText(hpLabel, e.x, top - 5f, textStrokePaint)
+                    drawContext.canvas.nativeCanvas.drawText(hpLabel, e.x, top - 5f, textFillPaint)
+                }
             }
         }
     }
@@ -693,6 +732,35 @@ class GameRenderer {
                 rotate(degrees = Math.toDegrees(s.rotation.toDouble()).toFloat(), pivot = Offset.Zero)
             }) {
                 drawRoundRect(SunGold.copy(alpha = alpha), Offset(-5f, -2.5f), Size(10f, 5f), CornerRadius(2f, 2f))
+            }
+        }
+    }
+
+    private fun DrawScope.drawDrainingHpBars(bars: List<DrainingHpBar>) {
+        for (bar in bars) {
+            val t = (bar.life / bar.maxLife).coerceIn(0f, 1f)
+            val left = bar.x - bar.width * 0.5f
+            val top = bar.y
+            drawRoundRect(
+                color = InkOutline.copy(alpha = t),
+                topLeft = Offset(left - 2.5f, top - 2.5f),
+                size = Size(bar.width + 5f, bar.height + 5f),
+                cornerRadius = CornerRadius(6f, 6f),
+            )
+            drawRoundRect(
+                color = DeepIndigo.copy(alpha = t * 0.85f),
+                topLeft = Offset(left, top),
+                size = Size(bar.width, bar.height),
+                cornerRadius = CornerRadius(4f, 4f),
+            )
+            val drainRatio = (bar.startRatio * t).coerceIn(0f, 1f)
+            if (drainRatio > 0f) {
+                drawRoundRect(
+                    color = if (t > 0.65f) Color.White.copy(alpha = t) else CoralBlaze.copy(alpha = t),
+                    topLeft = Offset(left, top),
+                    size = Size(bar.width * drainRatio, bar.height),
+                    cornerRadius = CornerRadius(4f, 4f),
+                )
             }
         }
     }
