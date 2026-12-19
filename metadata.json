@@ -1,0 +1,6 @@
+{
+  "name": "SkyBlaster",
+  "description": "A vibrant 2D arcade gun shooting game with smooth mobile and desktop controls, animated enemies, power-ups, and synthesized sound effects.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
